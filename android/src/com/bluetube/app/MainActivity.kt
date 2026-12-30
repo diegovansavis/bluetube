@@ -82,6 +82,9 @@ class MainActivity : Activity() {
         root.addView(searchBox)
 
         web = WebView(this)
+        // depuração do WebView ligada: permite inspecionar a pagina
+        // via chrome://inspect e CDP (essencial para diagnosticar a ponte JS)
+        WebView.setWebContentsDebuggingEnabled(true)
         val ws = web.settings
         ws.javaScriptEnabled = true
         ws.domStorageEnabled = true
@@ -226,7 +229,9 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra("check_update", false)) checkUpdate(true)
+        if (intent.getBooleanExtra("check_update", false)) { checkUpdate(true); return }
+        // link do YouTube chegando com o app ja aberto: navega de verdade
+        intent.data?.toString()?.let { web.loadUrl(it) }
     }
 
     private fun bgPlay() = getSharedPreferences("bt", Context.MODE_PRIVATE)
@@ -444,6 +449,12 @@ class MainActivity : Activity() {
             runOnUiThread { startDownload(pageUrl, mode == "audio") }
         }
 
+        /** O fetchPlayerJs devolve o JSON do player do YouTube aqui. */
+        @JavascriptInterface
+        fun dlResult(json: String) {
+            runOnUiThread { finishDownload(json) }
+        }
+
         @JavascriptInterface
         fun version(): String = packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
 
@@ -462,38 +473,51 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Download pedido pelo botão flutuante (JS) ou pelo menu ⋮. */
+    /** Download pedido pelo botão flutuante (JS) ou pelo menu ⋮.
+     *  O POST na API do YouTube é feito DENTRO do WebView (fetchPlayerJs):
+     *  chamada HTTP direta do app recebe playabilityStatus=ERROR. */
+    private var pendingDlAudio = false
+
     private fun startDownload(pageUrl: String, audioOnly: Boolean) {
+        val vid = Downloader.videoIdOf(pageUrl)
+        if (vid == null) {
+            Toast.makeText(this, "Esta página não é um vídeo do YouTube.", Toast.LENGTH_LONG).show()
+            return
+        }
+        pendingDlAudio = audioOnly
         Toast.makeText(this,
             if (audioOnly) "Resolvendo áudio…" else "Resolvendo vídeo…",
             Toast.LENGTH_SHORT).show()
-        Thread {
-            val r = Downloader.resolve(this, pageUrl, audioOnly)
-            runOnUiThread {
-                if (r == null) {
-                    Toast.makeText(this,
-                        if (audioOnly) "Não consegui extrair o áudio deste vídeo."
-                        else "Não consegui resolver este vídeo para download.",
-                        Toast.LENGTH_LONG).show()
-                    return@runOnUiThread
-                }
-                // permissão de notificação (Android 13+) para o
-                // DownloadManager avisar quando terminar
-                if (Build.VERSION.SDK_INT >= 33) {
-                    requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
-                }
-                // permissão de escrita em Android antigo
-                if (Build.VERSION.SDK_INT in 23..28) {
-                    if (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                        != PackageManager.PERMISSION_GRANTED) {
-                        requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 8)
-                    }
-                }
-                Downloader.enqueue(this, r)
-                Toast.makeText(this,
-                    "Download iniciado: ${r.title}", Toast.LENGTH_LONG).show()
+        web.evaluateJavascript(Downloader.fetchPlayerJs(vid), null)
+    }
+
+    /** O WebView devolve o JSON do player do YouTube; escolhe o formato
+     *  e enfileira no DownloadManager. */
+    private fun finishDownload(jsonText: String) {
+        val r = Downloader.resolveJson(this, jsonText, pendingDlAudio)
+        if (r == null) {
+            Toast.makeText(this,
+                if (pendingDlAudio) "Não consegui extrair o áudio deste vídeo."
+                else "Não consegui resolver este vídeo para download.",
+                Toast.LENGTH_LONG).show()
+            return
+        }
+        // permissão de notificação (Android 13+) para o
+        // DownloadManager avisar quando terminar
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
+        }
+        // permissão de escrita em Android antigo
+        if (Build.VERSION.SDK_INT in 23..28) {
+            if (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 8)
             }
-        }.start()
+        }
+        android.util.Log.i("BlueTube", "download enfileirado: ${r.title} (${r.ext}) audio=$pendingDlAudio")
+        Downloader.enqueue(this, r)
+        Toast.makeText(this,
+            "Download iniciado: ${r.title}", Toast.LENGTH_LONG).show()
     }
 
     private fun enterLandscape() {

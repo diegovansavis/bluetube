@@ -99,6 +99,28 @@ object AdBlock {
 if(window.__bt)return;window.__bt=1;
 var H=location.hostname||'';
 var isYt=/(^|\.)youtube\.com$/.test(H)||/(^|\.)youtu\.be$/.test(H)||/(^|\.)youtube-nocookie\.com$/.test(H);
+/* ---------- 0b) pagina sempre "visivel": impede o YouTube de
+   pausar o video sozinho quando o app vai p/ PiP ou 2o plano
+   (o controle real de fundo e o web.onPause nativo). */
+try{Object.defineProperty(document,'hidden',{configurable:true,get:function(){return false;}});
+Object.defineProperty(document,'visibilityState',{configurable:true,get:function(){return 'visible';}});
+Object.defineProperty(document,'webkitHidden',{configurable:true,get:function(){return false;}});
+Object.defineProperty(document,'webkitVisibilityState',{configurable:true,get:function(){return 'visible';}});}catch(e){}
+/* ---------- 0c) retomador: quando o app vai p/ PiP ou 2o plano o
+   player do YouTube pausa o video por causa de um evento de midia.
+   Se o video estava tocando ate ~2.5s antes e houve evento de
+   visibilidade nos ultimos 6s, retomamos UMA vez por evento.
+   Pausa manual do usuario nao e afetada (sem hide recente). */
+var btLastPlay=0,btHideEv=0,btResumed=0;
+try{['visibilitychange','pagehide'].forEach(function(ev){
+window.addEventListener(ev,function(){btHideEv=Date.now();},true);});}catch(e){}
+setInterval(function(){try{
+var v=document.querySelector('video');if(!v||v.ended)return;
+if(!v.paused){btLastPlay=Date.now();return;}
+if(v.paused&&v.currentTime>0.3&&btLastPlay&&Date.now()-btLastPlay<2500&&
+btHideEv&&Date.now()-btHideEv<6000&&btResumed<btHideEv){
+btResumed=Date.now();var p=v.play();if(p&&p.catch)p.catch(function(){});}
+}catch(e){}},700);
 /* ---------- 1) limpa campos de anuncio das respostas youtubei ---------- */
 var ADK=['adPlacements','playerAds','adSlots','adSafetyReason','adBreakHeartbeatParams','playerLegacyDesktopYpcOffer','frameworkUpdates','playerLegacyDesktopWatchAds','adThrottling','adPreviewRenderer','playerOverlayRenderer','adSlotRenderer','adBadgeRenderer','adPreviewRenderer','playerLegacyDesktopYpcOffer'];
 /* ---------- 0) 60fps: se o video tem formato 60fps ate 1080p,

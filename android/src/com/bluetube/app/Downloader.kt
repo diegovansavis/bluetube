@@ -6,11 +6,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.net.HttpURLConnection
-import java.net.URL
-import java.nio.charset.StandardCharsets
 
 /**
  * Download de vídeos do YouTube no BlueTube.
@@ -27,9 +22,11 @@ object Downloader {
 
     data class Resolved(val url: String, val mime: String, val title: String, val ext: String)
 
-    /** Extrai o id do vídeo de watch?v=, youtu.be/, /shorts/, /live/. */
+    /** Extrai o id do vídeo de watch?v=, youtu.be/, /shorts/, /live/.
+     *  CUIDADO: ids do YouTube são case-sensitive — NUNCA usar
+     *  lowercase() aqui (era a causa do playabilityStatus=ERROR). */
     fun videoIdOf(pageUrl: String): String? {
-        val u = pageUrl.lowercase()
+        val u = pageUrl
         var id: String? = null
         Regex("[?&]v=([a-zA-Z0-9_-]{11})").find(u)?.let { id = it.groupValues[1] }
         if (id == null) Regex("youtu\\.be/([a-zA-Z0-9_-]{11})").find(u)?.let { id = it.groupValues[1] }
@@ -43,35 +40,14 @@ object Downloader {
      * player no endpoint youtubei com contexto Android.
      */
     /** Chave pública do InnerTube para o cliente Android — a mesma que
-     *  sites e apps de terceiros usam. Se expirar, caímos no plano B:
-     *  raspar a chave vigente da página do vídeo. */
-    private const val FALLBACK_KEY = "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w"
+     *  sites e apps de terceiros usam. O POST e feito DENTRO do WebView
+     *  (sessao real do YouTube): o youtubei recusa chamadas HTTP
+     *  diretas do app com playabilityStatus=ERROR. */
+    const val FALLBACK_KEY = "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w"
 
-    fun resolve(context: Context, pageUrl: String, audioOnly: Boolean = false): Resolved? {
-        return try {
-            val vid = videoIdOf(pageUrl) ?: return null
-            val body = playerBody(vid)
-            // plano A: API direta com a chave conhecida — rápido e sem
-            // depender de baixar a página inteira do YouTube
-            var j = fetchPlayer(FALLBACK_KEY, body)
-            if (j?.optJSONObject("streamingData") == null) {
-                // plano B: raspa a chave vigente na página do vídeo
-                val page = httpGet("https://www.youtube.com/watch?v=$vid", mapOf(
-                    "Accept-Language" to "pt-BR,pt;q=0.9"
-                )) ?: return null
-                val key = Regex("\"INNERTUBE_API_KEY\"\\s*:\\s*\"([^\"]+)\"").find(page)?.groupValues?.get(1)
-                    ?: return null
-                j = fetchPlayer(key, body) ?: return null
-            }
-            val sd = j.optJSONObject("streamingData") ?: return null
-            val title = sdTitle(j, vid)
-            pickFormat(context, sd, title, audioOnly)
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    private fun playerBody(vid: String): String {
+    /** Corpo do POST youtubei/v1/player com contexto Android — devolve
+     *  URLs diretas de stream, sem assinatura. */
+    fun playerBodyJson(vid: String): String {
         return JSONObject().apply {
             put("context", JSONObject().apply {
                 put("client", JSONObject().apply {
@@ -83,20 +59,54 @@ object Downloader {
                 })
             })
             put("videoId", vid)
+            // flags que o app oficial manda: sem elas o youtubei
+            // responde playabilityStatus=ERROR de forma intermitente
+            put("contentCheckOk", true)
+            put("racyCheckOk", true)
         }.toString()
     }
 
-    /** POST no youtubei/v1/player; devolve a resposta inteira ou null. */
-    private fun fetchPlayer(key: String, body: String): JSONObject? {
+    /** JS executado no WebView: pede o player na API do YouTube com a
+     *  sessao da pagina e devolve o JSON cru via BlueTube.dlResult.
+     *  Tenta ate 3x: o youtubei devolve ERROR intermitente para o
+     *  cliente Android quando falta PO token. */
+    fun fetchPlayerJs(vid: String): String {
+        val body = playerBodyJson(vid).replace("'", "\\'")
+        return """(function(){try{
+var tries=0;
+function go(){
+fetch('https://www.youtube.com/youtubei/v1/player?key=$FALLBACK_KEY&prettyPrint=false',
+{method:'POST',headers:{'Content-Type':'application/json'},body:'$body'})
+.then(function(r){return r.text();})
+.then(function(t){
+var ok=false;try{var j=JSON.parse(t);ok=!!(j.streamingData&&j.streamingData.adaptiveFormats&&j.streamingData.adaptiveFormats.length);}catch(e){}
+if(ok||++tries>=5){try{window.BlueTube.dlResult(t);}catch(e){}}
+else{setTimeout(go,1200);}})
+.catch(function(){if(++tries>=5){try{window.BlueTube.dlResult('');}catch(e){}}else{setTimeout(go,1200);}});}
+go();
+}catch(e){try{window.BlueTube.dlResult('');}catch(e2){}}})()"""
+    }
+
+    /** Recebe o JSON do player (vindo do WebView), extrai streamingData
+     *  e escolhe o formato. Devolve null se nao der. */
+    fun resolveJson(context: Context, jsonText: String, audioOnly: Boolean): Resolved? {
         return try {
-            val api = "https://www.youtube.com/youtubei/v1/player?key=$key&prettyPrint=false"
-            val resp = httpPost(api, body, mapOf(
-                "Content-Type" to "application/json",
-                "Accept" to "application/json",
-                "User-Agent" to "com.google.android.youtube/20.10.38 (Linux; U; Android 11)"
-            )) ?: return null
-            JSONObject(resp)
-        } catch (e: Exception) { null }
+            if (jsonText.isEmpty()) { android.util.Log.w("BlueTube", "resolveJson: json vazio"); return null }
+            val j = JSONObject(jsonText)
+            val sd = j.optJSONObject("streamingData") ?: run {
+                val ps = j.optJSONObject("playabilityStatus")?.optString("status", "?")
+                android.util.Log.w("BlueTube", "resolveJson: sem streamingData playability=$ps")
+                return null
+            }
+            val vid = j.optJSONObject("videoDetails")?.optString("videoId") ?: "video"
+            val title = sdTitle(j, vid)
+            val r = pickFormat(context, sd, title, audioOnly)
+            if (r == null) android.util.Log.w("BlueTube", "resolveJson: pickFormat null audio=$audioOnly")
+            r
+        } catch (e: Exception) {
+            android.util.Log.e("BlueTube", "resolveJson exception", e)
+            null
+        }
     }
 
     private fun sdTitle(j: JSONObject, vid: String): String {
@@ -212,38 +222,5 @@ object Downloader {
             .setAllowedOverMetered(true)
             .setAllowedOverRoaming(true)
         return dm.enqueue(req)
-    }
-
-    private fun httpGet(url: String, headers: Map<String, String>): String? {
-        return try {
-            val c = URL(url).openConnection() as HttpURLConnection
-            c.connectTimeout = 15000; c.readTimeout = 20000
-            c.instanceFollowRedirects = true
-            headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
-            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36")
-            readAll(c)
-        } catch (e: Exception) { null }
-    }
-
-    private fun httpPost(url: String, body: String, headers: Map<String, String>): String? {
-        return try {
-            val c = URL(url).openConnection() as HttpURLConnection
-            c.connectTimeout = 15000; c.readTimeout = 20000
-            c.requestMethod = "POST"
-            c.doOutput = true
-            headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
-            c.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }
-            readAll(c)
-        } catch (e: Exception) { null }
-    }
-
-    private fun readAll(c: HttpURLConnection): String? {
-        return try {
-            val code = c.responseCode
-            val stream = if (code in 200..299) c.inputStream else c.errorStream
-            stream?.let {
-                BufferedReader(InputStreamReader(it, StandardCharsets.UTF_8)).use { br -> br.readText() }
-            }
-        } catch (e: Exception) { null } finally { c.disconnect() }
     }
 }

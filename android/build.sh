@@ -43,6 +43,9 @@ echo "== R8 (encolhe classes + kotlin-stdlib; APK leve) =="
 cat > build/keep.pro <<'KEEP'
 -keep class com.bluetube.app.** { *; }
 -keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }
+# sem isso o R8 remove as anotacoes e o WebView injeta o objeto
+# BlueTube VAZIO (window.BlueTube existe mas sem nenhum metodo)
+-keepattributes *Annotation*
 -dontwarn **
 KEEP
 # shellcheck disable=SC2046
