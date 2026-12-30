@@ -98,12 +98,17 @@ object Downloader {
         // melhor vídeo adaptativo (sem áudio) como fallback honesto
         var bestMuxed: JSONObject? = null
         var bestH = -1
+        var bestFps = -1
         for (f in formats) {
             val mime = f.optString("mimeType", "")
             if (!mime.contains("mp4")) continue
             if (f.optString("url").isEmpty() || f.optString("signatureCipher").isNotEmpty()) continue
             val h = f.optInt("height", 0)
-            if (h <= maxH && h > bestH) { bestH = h; bestMuxed = f }
+            val fps = f.optInt("fps", 30)
+            // mesma altura: prefere 60fps quando o video tem
+            if (h <= maxH && (h > bestH || (h == bestH && fps > bestFps))) {
+                bestH = h; bestFps = fps; bestMuxed = f
+            }
         }
         if (bestMuxed != null) {
             val h = bestMuxed.optInt("height", 0)
@@ -115,6 +120,7 @@ object Downloader {
         // baixamos mesmo assim para não deixar sem opção)
         var bestV: JSONObject? = null
         var bestVh = -1
+        var bestVfps = -1
         sd.optJSONArray("adaptiveFormats")?.let { a ->
             for (i in 0 until a.length()) {
                 val f = a.optJSONObject(i) ?: continue
@@ -122,7 +128,10 @@ object Downloader {
                 if (!mime.startsWith("video/mp4")) continue
                 if (f.optString("url").isEmpty() || f.optString("signatureCipher").isNotEmpty()) continue
                 val h = f.optInt("height", 0)
-                if (h <= maxH && h > bestVh) { bestVh = h; bestV = f }
+                val fps = f.optInt("fps", 30)
+                if (h <= maxH && (h > bestVh || (h == bestVh && fps > bestVfps))) {
+                    bestVh = h; bestVfps = fps; bestV = f
+                }
             }
         }
         val picked = bestV

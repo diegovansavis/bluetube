@@ -54,8 +54,6 @@ class MainActivity : Activity() {
     private lateinit var topBar: LinearLayout
     private lateinit var searchBox: LinearLayout
     private lateinit var searchEdit: EditText
-    private lateinit var bottomBar: LinearLayout
-    private val tabViews = mutableListOf<TextView>()
     private var fullscreenView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var pendingIntentUrl: String? = null
@@ -127,7 +125,6 @@ class MainActivity : Activity() {
                 // reforço: se a reescrita não pegou (cache, redirect),
                 // injeta de novo — os ganchos de API ainda ajudam
                 view?.evaluateJavascript(AdBlock.PAGE_SCRIPT, null)
-                updateTabsFor(url)
             }
 
             @Deprecated("Deprecated in Java")
@@ -207,8 +204,6 @@ class MainActivity : Activity() {
 
         web.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
         root.addView(web)
-        bottomBar = buildBottomBar()
-        root.addView(bottomBar)
         setContentView(root)
 
         // intent de link do YouTube (toque em link fora do app)
@@ -293,76 +288,6 @@ class MainActivity : Activity() {
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
-
-    // ------------------------------------------------------ barra de abas
-    // Mesmas abas do GreenTuber: Principal, Música, Mixes e Jogos.
-
-    private data class Tab(val label: String, val icon: String, val url: String)
-
-    private val tabs = listOf(
-        Tab("Principal", "🏠", "https://m.youtube.com/"),
-        Tab("Música", "🎵", "https://music.youtube.com/"),
-        Tab("Mixes", "🎧", "https://m.youtube.com/feed/mix"),
-        Tab("Jogos", "🎮", "https://m.youtube.com/gaming")
-    )
-
-    private fun buildBottomBar(): LinearLayout {
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Color.parseColor("#0B1B33"))
-            layoutParams = LinearLayout.LayoutParams(-1, dp(56))
-        }
-        tabs.forEachIndexed { i, t ->
-            val item = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                isClickable = true
-                isFocusable = true
-                setOnClickListener {
-                    selectTab(i)
-                    web.loadUrl(t.url)
-                }
-            }
-            val glyph = TextView(this).apply {
-                text = t.icon
-                textSize = 17f
-                gravity = Gravity.CENTER
-            }
-            val lbl = TextView(this).apply {
-                text = t.label
-                textSize = 10f
-                gravity = Gravity.CENTER
-                setPadding(0, dp(1), 0, 0)
-            }
-            item.addView(glyph); item.addView(lbl)
-            tabViews.add(glyph); tabViews.add(lbl)
-            bar.addView(item, LinearLayout.LayoutParams(0, -1, 1f))
-        }
-        selectTab(0)
-        return bar
-    }
-
-    private fun selectTab(i: Int) {
-        val on = Color.parseColor("#3FA9F5")
-        val off = Color.parseColor("#8FA0BE")
-        tabViews.forEachIndexed { idx, v ->
-            v.setTextColor(if (idx / 2 == i) on else off)
-            v.setTypeface(v.typeface, if (idx / 2 == i) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-        }
-    }
-
-    /** Destaca a aba certa conforme a página aberta. */
-    private fun updateTabsFor(url: String?) {
-        if (url.isNullOrEmpty()) return
-        val u = url.lowercase()
-        val idx = when {
-            u.contains("music.youtube.com") -> 1
-            u.contains("/feed/mix") -> 2
-            u.contains("/gaming") -> 3
-            else -> 0
-        }
-        selectTab(idx)
-    }
 
     private fun buildSearchBar(): LinearLayout {
         val bar = LinearLayout(this).apply {

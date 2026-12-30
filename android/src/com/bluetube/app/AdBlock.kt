@@ -121,15 +121,10 @@ var last=0;
 function sweep(){var n=Date.now();if(n-last<250)return;last=n;
 var els=document.querySelectorAll(SEL);for(var i=0;i<els.length;i++){var e=els[i];if(e&&e.parentNode)e.parentNode.removeChild(e);}}
 /* ---------- 3) esconde a barra do YouTube (BlueTube tem a dele) ---------- */
-var TOPSEL='ytm-persistent-topbar,ytd-masthead,#masthead,.ytm-mobile-topbar-renderer,ytm-mobile-topbar-renderer,ytd-topbar-menu-button-renderer,ytm-pivot-bar-renderer';
+var TOPSEL='ytm-persistent-topbar,ytd-masthead,#masthead,.ytm-mobile-topbar-renderer,ytm-mobile-topbar-renderer,ytd-topbar-menu-button-renderer,ytm-header,ytm-header-bar';
 function hideTop(){var els=document.querySelectorAll(TOPSEL);for(var i=0;i<els.length;i++){var e=els[i];
 if(e&&e.parentNode){var t=(e.textContent||'').slice(0,200);
-if(!/cookie|consent|privacidade/i.test(t))e.parentNode.removeChild(e);}}
-/* a nav inferior do YouTube reserva 48px no fim da pagina —
-   com a nossa barra de abas isso viraria um buraco embaixo */
-if(!document.getElementById('bt-style')){var st=document.createElement('style');st.id='bt-style';
-st.textContent='ytm-app{padding-bottom:0!important}body{padding-bottom:0!important}';
-(document.head||document.documentElement).appendChild(st);}}
+if(!/cookie|consent|privacidade/i.test(t))e.parentNode.removeChild(e);}}}
 /* ---------- 4) botao flutuante de download na pagina do video ---------- */
 function injectDl(){
 if(!isYt)return;
@@ -175,10 +170,15 @@ try{
 var els=document.querySelectorAll('ytm-player,movie_player,#movie_player');
 for(var i=0;i<els.length;i++){var e=els[i];
 var pl=e.player_||(typeof e.getPlayer==='function'&&e.getPlayer())||e;
-if(pl&&pl.setPlaybackQualityRange){pl.setPlaybackQualityRange('hd1080');return;}
-if(pl&&pl.setPlaybackQuality){pl.setPlaybackQuality('hd1080');return;}
-if(pl&&pl.j&&pl.j.setPlaybackQualityRange){pl.j.setPlaybackQualityRange('hd1080');return;}
-if(pl&&pl.j&&pl.j.setPlaybackQuality){pl.j.setPlaybackQuality('hd1080');return;}}}
+var j=pl&&pl.j?pl.j:pl;
+/* 1) tenta a melhor combinacao com 60fps (o YouTube lista
+   "1080p60" como qualidade quando o video tem 60 quadros;
+   se o video nao tiver, o player ignora e segue o proximo passo) */
+if(j&&j.setPlaybackQuality){try{j.setPlaybackQuality('1080p60');}catch(e2){}}
+/* 2) abre a faixa ate Full HD: o auto do player escolhe a
+   melhor resolucao E o maior fps disponiveis na hora */
+if(j&&j.setPlaybackQualityRange){j.setPlaybackQualityRange('hd1080');return;}
+if(j&&j.setPlaybackQuality){j.setPlaybackQuality('hd1080');return;}}}
 catch(e){}}
 function go(){sweep();hideTop();injectDl();fsWatch();
 setTimeout(boostQ,1500);setTimeout(boostQ,4000);setTimeout(boostQ,8000);}
