@@ -76,21 +76,23 @@ class SettingsActivity : Activity() {
     }
 
     private fun qualityLabel(): String {
-        return when (getPref().getString("dl_quality", "720")) {
-            "360" -> "360p"; "480" -> "480p"; else -> "720p (recomendado)"
+        return when (getPref().getString("dl_quality", "1080")) {
+            "360" -> "360p"; "480" -> "480p"; "720" -> "720p"
+            "1080" -> "1080p (recomendado)"; "1440" -> "1440p"
+            "2160" -> "2160p (4K)"; else -> "720p"
         }
     }
 
     private fun pickQuality() {
-        val opts = arrayOf("360p — menor arquivo", "480p — equilibrado", "720p — melhor qualidade")
-        val cur = when (getPref().getString("dl_quality", "720")) {
-            "360" -> 0; "480" -> 1; else -> 2
-        }
+        val opts = arrayOf("360p — menor arquivo", "480p — leve",
+            "720p — bom", "1080p — Full HD", "1440p — 2K", "2160p — 4K")
+        val vals = arrayOf("360", "480", "720", "1080", "1440", "2160")
+        val curPref = getPref().getString("dl_quality", "1080")
+        val cur = vals.indexOf(curPref).coerceAtLeast(0)
         AlertDialog.Builder(this)
             .setTitle("Qualidade do download")
             .setSingleChoiceItems(opts, cur) { d, which ->
-                val v = when (which) { 0 -> "360"; 1 -> "480"; else -> "720" }
-                getPref().edit().putString("dl_quality", v).apply()
+                getPref().edit().putString("dl_quality", vals[which]).apply()
                 d.dismiss()
             }
             .setNegativeButton("Cancelar", null)

@@ -35,7 +35,8 @@ class DownloadsActivity : Activity() {
     private val DIM = Color.parseColor("#8FA0BE")
     private val ACCENT = Color.parseColor("#3FA9F5")
 
-    data class Item(val name: String, val size: Long, val date: Long, val uri: Uri?, val file: File?)
+    data class Item(val name: String, val size: Long, val date: Long, val uri: Uri?,
+                    val file: File?, val audio: Boolean = false)
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
@@ -55,7 +56,7 @@ class DownloadsActivity : Activity() {
             setPadding(0, dp(8), 0, dp(4))
         })
         col.addView(TextView(this).apply {
-            text = "Vídeos baixados pelo BlueTube ficam em Filmes/BlueTube."
+            text = "Vídeos ficam em Filmes/BlueTube e áudios em Música/BlueTube."
             textSize = 12f
             setTextColor(DIM)
             setPadding(0, 0, 0, dp(14))
@@ -84,34 +85,48 @@ class DownloadsActivity : Activity() {
     private fun loadItems(): List<Item> {
         val out = mutableListOf<Item>()
         if (Build.VERSION.SDK_INT >= 29) {
-            // MediaStore: vídeos em Movies/BlueTube
-            try {
-                val coll = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-                val sel = "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?"
-                val args = arrayOf("%BlueTube%")
-                contentResolver.query(coll, arrayOf(
-                    MediaStore.Video.Media.DISPLAY_NAME,
-                    MediaStore.Video.Media.SIZE,
-                    MediaStore.Video.Media.DATE_MODIFIED,
-                    MediaStore.Video.Media._ID
-                ), sel, args, "${MediaStore.Video.Media.DATE_MODIFIED} DESC")?.use { c ->
-                    while (c.moveToNext()) {
-                        val id = c.getLong(3)
-                        out.add(Item(
-                            c.getString(0) ?: "video",
-                            c.getLong(1),
-                            c.getLong(2) * 1000,
-                            Uri.withAppendedPath(coll, id.toString()),
-                            null
-                        ))
+            // MediaStore: videos em Movies/BlueTube e audio em Music/BlueTube
+            fun query(coll: Uri, cols: Array<String>, selCol: String, idCol: Int): List<Item> {
+                val out = mutableListOf<Item>()
+                try {
+                    val sel = "$selCol LIKE ?"
+                    val args = arrayOf("%BlueTube%")
+                    val sort = "date_modified DESC"
+                    contentResolver.query(coll, cols, sel, args, sort)?.use { c ->
+                        while (c.moveToNext()) {
+                            val id = c.getLong(idCol)
+                            out.add(Item(
+                                c.getString(0) ?: "midia",
+                                c.getLong(1),
+                                c.getLong(2) * 1000,
+                                Uri.withAppendedPath(coll, id.toString()),
+                                null,
+                                coll.toString().contains("audio")
+                            ))
+                        }
                     }
-                }
-            } catch (e: Exception) {}
+                } catch (e: Exception) {}
+                return out
+            }
+            out.addAll(query(
+                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL),
+                arrayOf(MediaStore.Video.Media.DISPLAY_NAME, MediaStore.Video.Media.SIZE,
+                    MediaStore.Video.Media.DATE_MODIFIED, MediaStore.Video.Media._ID),
+                MediaStore.Video.Media.RELATIVE_PATH, 3))
+            out.addAll(query(
+                MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL),
+                arrayOf(MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.SIZE,
+                    MediaStore.Audio.Media.DATE_MODIFIED, MediaStore.Audio.Media._ID),
+                MediaStore.Audio.Media.RELATIVE_PATH, 3))
         } else {
-            // Android antigo: pasta interna do app
-            val dir = File(getExternalFilesDir(Environment.DIRECTORY_MOVIES), "BlueTube")
-            dir.listFiles()?.filter { it.extension.equals("mp4", true) }?.forEach {
+            // Android antigo: pastas internas do app
+            val vdir = File(getExternalFilesDir(Environment.DIRECTORY_MOVIES), "BlueTube")
+            vdir.listFiles()?.filter { it.extension.equals("mp4", true) }?.forEach {
                 out.add(Item(it.nameWithoutExtension, it.length(), it.lastModified(), null, it))
+            }
+            val adir = File(getExternalFilesDir(Environment.DIRECTORY_MUSIC), "BlueTube")
+            adir.listFiles()?.filter { it.extension.equals("m4a", true) || it.extension.equals("webm", true) }?.forEach {
+                out.add(Item(it.nameWithoutExtension, it.length(), it.lastModified(), null, it, true))
             }
         }
         return out.sortedByDescending { it.date }
@@ -140,7 +155,7 @@ class DownloadsActivity : Activity() {
         })
         l.setOnClickListener { v ->
             // toque: opções (tocar / apagar)
-            val opts = arrayOf("Assistir", "Apagar")
+            val opts = arrayOf(if (it.audio) "Ouvir" else "Assistir", "Apagar")
             AlertDialog.Builder(this)
                 .setTitle(it.name.take(40))
                 .setItems(opts) { _, which ->
@@ -165,7 +180,7 @@ class DownloadsActivity : Activity() {
                 ApkFileProvider.uriForMovie(this, it)
             } ?: return
             startActivity(Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "video/*")
+                setDataAndType(uri, if (it.audio) "audio/*" else "video/*")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             })
         } catch (e: Exception) {

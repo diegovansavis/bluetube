@@ -206,6 +206,13 @@ class MainActivity : Activity() {
         root.addView(web)
         setContentView(root)
 
+        // Picture-in-Picture: o video continua flutuando quando o
+        // usuario sai do app (Android 12+ entra sozinho; 8-11 manual)
+        if (Build.VERSION.SDK_INT >= 31) {
+            setPictureInPictureParams(android.app.PictureInPictureParams.Builder()
+                .setAutoEnterEnabled(true).build())
+        }
+
         // intent de link do YouTube (toque em link fora do app)
         pendingIntentUrl = intent?.data?.toString()
         if (saved != null) {
@@ -224,6 +231,17 @@ class MainActivity : Activity() {
 
     private fun bgPlay() = getSharedPreferences("bt", Context.MODE_PRIVATE)
         .getBoolean("bg_play", true)
+
+    override fun onUserLeaveHint() {
+        // Android 8-11 nao tem auto-enter: entra em PiP ao sair do app
+        if (Build.VERSION.SDK_INT in 26..30 && !isInPictureInPictureMode) {
+            try {
+                enterPictureInPictureMode(android.app.PictureInPictureParams.Builder()
+                    .setAspectRatio(android.util.Rational(16, 9)).build())
+            } catch (e: Exception) {}
+        }
+        super.onUserLeaveHint()
+    }
 
     override fun onPause() {
         // só pausa o WebView se o usuário desligou "tocar em segundo plano"
@@ -350,12 +368,20 @@ class MainActivity : Activity() {
     private fun showMenu(anchor: View) {
         val m = PopupMenu(this, anchor, Gravity.END)
         m.menu.add("Configurações")
+        m.menu.add("Baixar este vídeo")
+        m.menu.add("Só o áudio deste vídeo")
+        m.menu.add("Timer de desligar")
+        m.menu.add("Cancelar timer")
         m.menu.add("Atualizar agora")
         m.menu.add("Entrar na conta Google")
         m.menu.add("Sobre o BlueTube")
         m.setOnMenuItemClickListener { item ->
             when (item.title.toString()) {
                 "Configurações" -> startActivity(Intent(this, SettingsActivity::class.java))
+                "Baixar este vídeo" -> web.url?.let { startDownload(it, false) }
+                "Só o áudio deste vídeo" -> web.url?.let { startDownload(it, true) }
+                "Timer de desligar" -> pickSleepTimer()
+                "Cancelar timer" -> cancelSleepTimer()
                 "Atualizar agora" -> { checkUpdate(true); true }
                 "Entrar na conta Google" -> web.loadUrl("https://accounts.google.com/")
                 "Sobre o BlueTube" -> showAbout()
@@ -363,6 +389,41 @@ class MainActivity : Activity() {
             true
         }
         m.show()
+    }
+
+    // ------------------------------------------------------ timer de desligar
+
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var sleepRunnable: Runnable? = null
+
+    private fun pickSleepTimer() {
+        val mins = arrayOf("15 minutos", "30 minutos", "45 minutos", "60 minutos")
+        AlertDialog.Builder(this)
+            .setTitle("Desligar o áudio depois de…")
+            .setItems(mins) { _, which ->
+                val min = (which + 1) * 15
+                armSleepTimer(min)
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun armSleepTimer(min: Int) {
+        cancelSleepTimer()
+        sleepRunnable = Runnable {
+            // pausa todos os videos/audio da pagina
+            web.evaluateJavascript(
+                "document.querySelectorAll('video').forEach(function(v){try{v.pause();}catch(e){}})", null)
+            Toast.makeText(this, "Timer: áudio desligado.", Toast.LENGTH_SHORT).show()
+        }
+        handler.postDelayed(sleepRunnable!!, min * 60_000L)
+        Toast.makeText(this, "Timer de $min min ativado.", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun cancelSleepTimer() {
+        sleepRunnable?.let { handler.removeCallbacks(it) }
+        sleepRunnable = null
+        Toast.makeText(this, "Timer cancelado.", Toast.LENGTH_SHORT).show()
     }
 
     private fun showAbout() {
@@ -379,36 +440,8 @@ class MainActivity : Activity() {
 
     inner class Bridge {
         @JavascriptInterface
-        fun download(pageUrl: String) {
-            runOnUiThread {
-                Toast.makeText(this@MainActivity, "Resolvendo vídeo…", Toast.LENGTH_SHORT).show()
-                Thread {
-                    val r = Downloader.resolve(this@MainActivity, pageUrl)
-                    runOnUiThread {
-                        if (r == null) {
-                            Toast.makeText(this@MainActivity,
-                                "Não consegui resolver este vídeo para download.",
-                                Toast.LENGTH_LONG).show()
-                            return@runOnUiThread
-                        }
-                        // permissão de notificação (Android 13+) para o
-                        // DownloadManager avisar quando terminar
-                        if (Build.VERSION.SDK_INT >= 33) {
-                            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
-                        }
-                        // permissão de escrita em Android antigo
-                        if (Build.VERSION.SDK_INT in 23..28) {
-                            if (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                                != PackageManager.PERMISSION_GRANTED) {
-                                requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 8)
-                            }
-                        }
-                        Downloader.enqueue(this@MainActivity, r)
-                        Toast.makeText(this@MainActivity,
-                            "Download iniciado: ${r.title}", Toast.LENGTH_LONG).show()
-                    }
-                }.start()
-            }
+        fun download(pageUrl: String, mode: String) {
+            runOnUiThread { startDownload(pageUrl, mode == "audio") }
         }
 
         @JavascriptInterface
@@ -427,6 +460,40 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    /** Download pedido pelo botão flutuante (JS) ou pelo menu ⋮. */
+    private fun startDownload(pageUrl: String, audioOnly: Boolean) {
+        Toast.makeText(this,
+            if (audioOnly) "Resolvendo áudio…" else "Resolvendo vídeo…",
+            Toast.LENGTH_SHORT).show()
+        Thread {
+            val r = Downloader.resolve(this, pageUrl, audioOnly)
+            runOnUiThread {
+                if (r == null) {
+                    Toast.makeText(this,
+                        if (audioOnly) "Não consegui extrair o áudio deste vídeo."
+                        else "Não consegui resolver este vídeo para download.",
+                        Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                // permissão de notificação (Android 13+) para o
+                // DownloadManager avisar quando terminar
+                if (Build.VERSION.SDK_INT >= 33) {
+                    requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
+                }
+                // permissão de escrita em Android antigo
+                if (Build.VERSION.SDK_INT in 23..28) {
+                    if (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 8)
+                    }
+                }
+                Downloader.enqueue(this, r)
+                Toast.makeText(this,
+                    "Download iniciado: ${r.title}", Toast.LENGTH_LONG).show()
+            }
+        }.start()
     }
 
     private fun enterLandscape() {

@@ -155,21 +155,68 @@ function injectDl(){
 if(!isYt)return;
 var w=location.href;
 var isWatch=/watch\?/.test(w)||/^https?:\/\/youtu\.be\//.test(w)||/\/(shorts|live)\//.test(w);
-if(!isWatch)return;
-if(document.getElementById('bt-dl'))return;
-var b=document.createElement('div');b.id='bt-dl';
-b.style.cssText='position:fixed;right:12px;bottom:84px;z-index:99999;background:#1E63FF;color:#fff;font:600 13px/1 sans-serif;padding:10px 14px;border-radius:24px;box-shadow:0 4px 14px rgba(0,0,0,.4);cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent;';
+var b=document.getElementById('bt-dl');
+if(!isWatch){
+if(b&&b.parentNode)b.parentNode.removeChild(b);
+var p0=document.getElementById('bt-dlpop');if(p0&&p0.parentNode)p0.parentNode.removeChild(p0);
+return;}
+if(b)return; /* ja existe */
+b=document.createElement('div');b.id='bt-dl';
+b.style.cssText='position:fixed;right:12px;bottom:84px;z-index:2147483647;background:#1E63FF;color:#fff;font:600 13px/1 sans-serif;padding:10px 14px;border-radius:24px;box-shadow:0 4px 14px rgba(0,0,0,.4);cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;pointer-events:auto;';
 b.textContent='⬇ BlueTube';
-b.onclick=function(){try{if(window.BlueTube&&window.BlueTube.download){window.BlueTube.download(location.href);}}catch(e){}};
+function closePop(){var p=document.getElementById('bt-dlpop');if(p&&p.parentNode)p.parentNode.removeChild(p);}
+function pick(mode){try{if(window.BlueTube&&window.BlueTube.download){window.BlueTube.download(location.href,mode);}}catch(e){}}
+b.addEventListener('click',function(ev){
+if(ev&&ev.stopPropagation)ev.stopPropagation();
+if(document.getElementById('bt-dlpop')){closePop();return;}
+var p=document.createElement('div');p.id='bt-dlpop';
+p.style.cssText='position:fixed;right:12px;bottom:134px;z-index:2147483647;background:#132A54;border:1px solid #2A4A7F;border-radius:14px;overflow:hidden;box-shadow:0 6px 18px rgba(0,0,0,.5);min-width:150px;';
+var mk=function(t,m){var d=document.createElement('div');d.textContent=t;
+d.style.cssText='padding:12px 18px;color:#E8EEF8;font:500 14px sans-serif;cursor:pointer;';
+d.addEventListener('click',function(e2){if(e2&&e2.stopPropagation)e2.stopPropagation();closePop();pick(m);});
+p.appendChild(d);};
+mk('🎬 Baixar vídeo','video');mk('🎵 Só o áudio','audio');
+(document.body||document.documentElement).appendChild(p);
+document.addEventListener('click',function out(e3){
+var p2=document.getElementById('bt-dlpop'),t=e3.target,inside=false;
+while(t){if(t===p2||t===b){inside=true;break;}t=t.parentNode;}
+if(!inside){closePop();document.removeEventListener('click',out,true);}},true);
+});
 (document.body||document.documentElement).appendChild(b);
 }
+/* ---------- 4b) SponsorBlock: pula trechos de publi sozinho ----------
+   Consulta a API publica do SponsorBlock por video e salta o
+   currentTime quando entra num trecho marcado (sponsor,
+   selfpromo, intro, outro, preview, interaction). */
+var SBID='',SBSEG=[],sbLbl=null;
+function btVid(){var m=location.href.match(/[?&]v=([a-zA-Z0-9_-]{11})/);if(m)return m[1];
+m=location.href.match(/\/(?:shorts|live)\/([a-zA-Z0-9_-]{11})/);return m?m[1]:'';}
+function sbLoad(){var id=btVid();if(!id||id===SBID)return;SBID=id;SBSEG=[];
+fetch('https://sponsor.ajay.app/api/skipSegments?videoID='+id+'&categories=%5B%22sponsor%22%2C%22selfpromo%22%2C%22intro%22%2C%22outro%22%2C%22preview%22%2C%22interaction%22%5D&actionTypes=%5B%22skip%22%5D')
+.then(function(r){return r.json();})
+.then(function(a){if(btVid()===id&&Array.isArray(a))SBSEG=a;}).catch(function(){});}
+function sbTick(){try{
+if(!isYt)return;
+var v=document.querySelector('video.html5-main-video')||document.querySelector('video');
+if(!v||!v.duration||v.duration<30)return;
+if(!SBSEG.length)sbLoad();
+var t=v.currentTime;
+for(var i=0;i<SBSEG.length;i++){var s=SBSEG[i]&&SBSEG[i].segment;
+if(s&&t>=s[0]&&t<s[1]-0.25){v.currentTime=s[1]+0.15;
+if(!sbLbl){sbLbl=document.createElement('div');sbLbl.id='bt-sb';sbLbl.textContent='⏭ Pulando trecho (SponsorBlock)';
+sbLbl.style.cssText='position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:2147483647;background:rgba(0,0,0,.72);color:#fff;font:600 12px sans-serif;padding:8px 14px;border-radius:16px;pointer-events:none;white-space:nowrap;';
+(document.body||document.documentElement).appendChild(sbLbl);}
+setTimeout(function(){if(sbLbl&&sbLbl.parentNode)sbLbl.parentNode.removeChild(sbLbl);sbLbl=null;},2200);
+break;}}
+}catch(e){}}
+setInterval(sbTick,500);
 /* ---------- 5) tela cheia: avisa o app e tem plano B via CSS ---------- */
 var fakeOn=false,fsT=null;
 function btNotify(s){try{if(window.BlueTube&&window.BlueTube.fs)window.BlueTube.fs(s);}catch(e){}}
 function btFsCss(on){
 var id='bt-fs',st=document.getElementById(id);
 if(on){if(!st){st=document.createElement('style');st.id=id;
-st.textContent='.html5-video-player,ytm-player,.player-container,#player,#movie_player{position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;z-index:2147483647!important;background:#000!important}video{width:100%!important;height:100%!important;object-fit:contain!important}';
+st.textContent='.html5-video-player,ytm-player,.player-container,#player,#movie_player{position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;z-index:2147483647!important;background:#000!important}video{width:100%!important;height:100%!important;object-fit:contain!important}#bt-dl,#bt-dlpop,#bt-sb{display:none!important}';
 (document.head||document.documentElement).appendChild(st);}}
 else if(st)st.parentNode.removeChild(st);}
 window.__btFakeOff=function(){fakeOn=false;btFsCss(false);btNotify('0');};

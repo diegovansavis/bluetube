@@ -42,7 +42,7 @@ object Downloader {
      * (INNERTUBE_API_KEY embutida pelo próprio YouTube) e pede o
      * player no endpoint youtubei com contexto Android.
      */
-    fun resolve(context: Context, pageUrl: String): Resolved? {
+    fun resolve(context: Context, pageUrl: String, audioOnly: Boolean = false): Resolved? {
         return try {
             val vid = videoIdOf(pageUrl) ?: return null
             // 1) pega a chave da API na página do vídeo (muda de tempos
@@ -74,7 +74,7 @@ object Downloader {
             val j = JSONObject(resp)
             val sd = j.optJSONObject("streamingData") ?: return null
             val title = sdTitle(j, vid)
-            pickFormat(context, sd, title)
+            pickFormat(context, sd, title, audioOnly)
         } catch (e: Exception) {
             null
         }
@@ -87,11 +87,44 @@ object Downloader {
         } catch (e: Exception) { "video_$vid" }
     }
 
+    /** Baixa só o áudio: melhor faixa de audio por bitrate.
+     *  mp4a vira .m4a (toca em tudo); webm/opus vira .webm. */
+    private fun pickAudio(sd: JSONObject, title: String): Resolved? {
+        var best: JSONObject? = null
+        var bestScore = -1
+        var bestExt = "m4a"
+        val arrays = listOf(sd.optJSONArray("formats"), sd.optJSONArray("adaptiveFormats"))
+        for (a in arrays) {
+            a ?: continue
+            for (i in 0 until a.length()) {
+                val f = a.optJSONObject(i) ?: continue
+                val mime = f.optString("mimeType", "")
+                if (!mime.startsWith("audio/")) continue
+                if (f.optString("url").isEmpty() || f.optString("signatureCipher").isNotEmpty()) continue
+                // bitrate vem no mimeType (audio/webm; codecs="opus"; bitrate=251675) ou no campo bitrate
+                val mBr = Regex("bitrate=(\\d+)").find(mime)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                val br = if (mBr > 0) mBr else f.optInt("bitrate", f.optInt("averageBitrate", 0))
+                // mp4a (AAC) pontua um pouco mais: .m4a toca em qualquer aparelho
+                val score = br + if (mime.contains("mp4")) 5000 else 0
+                if (score > bestScore) {
+                    bestScore = score; best = f
+                    bestExt = if (mime.contains("mp4")) "m4a" else "webm"
+                }
+            }
+        }
+        return best?.let { Resolved(it.optString("url"), it.optString("mimeType", "audio/mp4"), safeName(title), bestExt) }
+    }
+
     /** Prefere mp4 muxado (vídeo+áudio juntos) até a qualidade escolhida. */
-    private fun pickFormat(context: Context, sd: JSONObject, title: String): Resolved? {
+    private fun pickFormat(context: Context, sd: JSONObject, title: String, audioOnly: Boolean): Resolved? {
+        if (audioOnly) return pickAudio(sd, title)
         val pref = context.getSharedPreferences("bt", Context.MODE_PRIVATE)
-            .getString("dl_quality", "720") ?: "720"
-        val maxH = when (pref) { "360" -> 360; "480" -> 480; else -> 720 }
+            .getString("dl_quality", "1080") ?: "1080"
+        val maxH = when (pref) {
+            "360" -> 360; "480" -> 480; "720" -> 720
+            "1080" -> 1080; "1440" -> 1440; "2160" -> 2160
+            else -> 1080
+        }
         val formats = mutableListOf<JSONObject>()
         sd.optJSONArray("formats")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { formats.add(it) } }
         // muxados primeiro (tocam em qualquer lugar); se não houver, pega o
@@ -153,7 +186,10 @@ object Downloader {
             .setTitle(r.title)
             .setDescription("BlueTube — baixando vídeo")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setDestinationInExternalPublicDir(Environment.DIRECTORY_MOVIES, "BlueTube/${r.title}.${r.ext}")
+            .setDestinationInExternalPublicDir(
+                if (r.mime.startsWith("audio/")) Environment.DIRECTORY_MUSIC
+                else Environment.DIRECTORY_MOVIES,
+                "BlueTube/${r.title}.${r.ext}")
             .setAllowedOverMetered(true)
             .setAllowedOverRoaming(true)
         return dm.enqueue(req)
