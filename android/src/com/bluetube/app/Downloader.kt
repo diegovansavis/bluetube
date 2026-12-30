@@ -42,42 +42,61 @@ object Downloader {
      * (INNERTUBE_API_KEY embutida pelo próprio YouTube) e pede o
      * player no endpoint youtubei com contexto Android.
      */
+    /** Chave pública do InnerTube para o cliente Android — a mesma que
+     *  sites e apps de terceiros usam. Se expirar, caímos no plano B:
+     *  raspar a chave vigente da página do vídeo. */
+    private const val FALLBACK_KEY = "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w"
+
     fun resolve(context: Context, pageUrl: String, audioOnly: Boolean = false): Resolved? {
         return try {
             val vid = videoIdOf(pageUrl) ?: return null
-            // 1) pega a chave da API na página do vídeo (muda de tempos
-            //    em tempos; a página sempre entrega a vigente)
-            val page = httpGet("https://www.youtube.com/watch?v=$vid", mapOf(
-                "Accept-Language" to "pt-BR,pt;q=0.9"
-            )) ?: return null
-            val key = Regex("\"INNERTUBE_API_KEY\"\\s*:\\s*\"([^\"]+)\"").find(page)?.groupValues?.get(1)
-                ?: return null
-            // 2) contexto do cliente Android: URLs diretas, sem assinatura
-            val body = JSONObject().apply {
-                put("context", JSONObject().apply {
-                    put("client", JSONObject().apply {
-                        put("clientName", "ANDROID")
-                        put("clientVersion", "20.10.38")
-                        put("androidSdkVersion", 30)
-                        put("hl", "pt")
-                        put("gl", "BR")
-                    })
-                })
-                put("videoId", vid)
-            }.toString()
-            val api = "https://www.youtube.com/youtubei/v1/player?key=$key&prettyPrint=false"
-            val resp = httpPost(api, body, mapOf(
-                "Content-Type" to "application/json",
-                "Accept" to "application/json",
-                "User-Agent" to "com.google.android.youtube/20.10.38 (Linux; U; Android 11)"
-            )) ?: return null
-            val j = JSONObject(resp)
+            val body = playerBody(vid)
+            // plano A: API direta com a chave conhecida — rápido e sem
+            // depender de baixar a página inteira do YouTube
+            var j = fetchPlayer(FALLBACK_KEY, body)
+            if (j?.optJSONObject("streamingData") == null) {
+                // plano B: raspa a chave vigente na página do vídeo
+                val page = httpGet("https://www.youtube.com/watch?v=$vid", mapOf(
+                    "Accept-Language" to "pt-BR,pt;q=0.9"
+                )) ?: return null
+                val key = Regex("\"INNERTUBE_API_KEY\"\\s*:\\s*\"([^\"]+)\"").find(page)?.groupValues?.get(1)
+                    ?: return null
+                j = fetchPlayer(key, body) ?: return null
+            }
             val sd = j.optJSONObject("streamingData") ?: return null
             val title = sdTitle(j, vid)
             pickFormat(context, sd, title, audioOnly)
         } catch (e: Exception) {
             null
         }
+    }
+
+    private fun playerBody(vid: String): String {
+        return JSONObject().apply {
+            put("context", JSONObject().apply {
+                put("client", JSONObject().apply {
+                    put("clientName", "ANDROID")
+                    put("clientVersion", "20.10.38")
+                    put("androidSdkVersion", 30)
+                    put("hl", "pt")
+                    put("gl", "BR")
+                })
+            })
+            put("videoId", vid)
+        }.toString()
+    }
+
+    /** POST no youtubei/v1/player; devolve a resposta inteira ou null. */
+    private fun fetchPlayer(key: String, body: String): JSONObject? {
+        return try {
+            val api = "https://www.youtube.com/youtubei/v1/player?key=$key&prettyPrint=false"
+            val resp = httpPost(api, body, mapOf(
+                "Content-Type" to "application/json",
+                "Accept" to "application/json",
+                "User-Agent" to "com.google.android.youtube/20.10.38 (Linux; U; Android 11)"
+            )) ?: return null
+            JSONObject(resp)
+        } catch (e: Exception) { null }
     }
 
     private fun sdTitle(j: JSONObject, vid: String): String {

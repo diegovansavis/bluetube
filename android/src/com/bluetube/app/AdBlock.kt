@@ -146,7 +146,14 @@ var last=0;
 function sweep(){var n=Date.now();if(n-last<250)return;last=n;
 var els=document.querySelectorAll(SEL);for(var i=0;i<els.length;i++){var e=els[i];if(e&&e.parentNode)e.parentNode.removeChild(e);}}
 /* ---------- 3) esconde a barra do YouTube (BlueTube tem a dele) ---------- */
-var TOPSEL='ytm-persistent-topbar,ytd-masthead,#masthead,.ytm-mobile-topbar-renderer,ytm-mobile-topbar-renderer,ytd-topbar-menu-button-renderer,ytm-header,ytm-header-bar';
+var TOPSEL='ytm-persistent-topbar,ytd-masthead,#masthead,.ytm-mobile-topbar-renderer,ytm-mobile-topbar-renderer,ytd-topbar-menu-button-renderer,ytm-header,ytm-header-bar,ytm-topbar,ytm-logo,.ytm-logo,ytd-topbar-renderer-masthead,ytm-mobile-menu-renderer';
+/* CSS: esconder e mais confiavel que remover o no — o SPA do
+   YouTube recria elementos o tempo todo e o display:none pega
+   qualquer variante renderizada, sem quebrar a arvore do site */
+function hideCss(){var s=document.getElementById('bt-hide');if(s)return;
+s=document.createElement('style');s.id='bt-hide';
+s.textContent=TOPSEL+'{display:none!important}';
+(document.head||document.documentElement).appendChild(s);}
 function hideTop(){var els=document.querySelectorAll(TOPSEL);for(var i=0;i<els.length;i++){var e=els[i];
 if(e&&e.parentNode){var t=(e.textContent||'').slice(0,200);
 if(!/cookie|consent|privacidade/i.test(t))e.parentNode.removeChild(e);}}}
@@ -165,7 +172,16 @@ b=document.createElement('div');b.id='bt-dl';
 b.style.cssText='position:fixed;right:12px;bottom:84px;z-index:2147483647;background:#1E63FF;color:#fff;font:600 13px/1 sans-serif;padding:10px 14px;border-radius:24px;box-shadow:0 4px 14px rgba(0,0,0,.4);cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;pointer-events:auto;';
 b.textContent='⬇ BlueTube';
 function closePop(){var p=document.getElementById('bt-dlpop');if(p&&p.parentNode)p.parentNode.removeChild(p);}
-function pick(mode){try{if(window.BlueTube&&window.BlueTube.download){window.BlueTube.download(location.href,mode);}}catch(e){}}
+function btErr(msg){var e=document.getElementById('bt-err');if(e&&e.parentNode)e.parentNode.removeChild(e);
+e=document.createElement('div');e.id='bt-err';e.textContent=msg;
+e.style.cssText='position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:2147483647;background:rgba(180,30,30,.92);color:#fff;font:600 13px sans-serif;padding:10px 16px;border-radius:16px;pointer-events:none;white-space:nowrap;';
+(document.body||document.documentElement).appendChild(e);
+setTimeout(function(){if(e.parentNode)e.parentNode.removeChild(e);},3500);}
+function pick(mode){try{
+var bt=window.BlueTube;
+if(bt&&typeof bt.download==='function'){bt.download(location.href,mode);}
+else{btErr('Ponte de download indisponível — use o menu ⋮ do topo.');}
+}catch(e){btErr('Erro ao chamar o download.');}}
 b.addEventListener('click',function(ev){
 if(ev&&ev.stopPropagation)ev.stopPropagation();
 if(document.getElementById('bt-dlpop')){closePop();return;}
@@ -249,10 +265,10 @@ var j=pl&&pl.j?pl.j:pl;
 if(j&&j.setPlaybackQualityRange){j.setPlaybackQualityRange('hd2160');return;}
 if(j&&j.setPlaybackQuality){j.setPlaybackQuality('hd2160');return;}}}
 catch(e){}}
-function go(){sweep();hideTop();injectDl();fsWatch();
+function go(){hideCss();sweep();hideTop();injectDl();fsWatch();
 setTimeout(boostQ,1500);setTimeout(boostQ,4000);}
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',go);}else{go();}
-try{new MutationObserver(function(){sweep();hideTop();injectDl();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+try{new MutationObserver(function(){hideCss();sweep();hideTop();injectDl();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
 }catch(e){}})();
 """.trimIndent()
 }
