@@ -120,10 +120,15 @@ var last=0;
 function sweep(){var n=Date.now();if(n-last<250)return;last=n;
 var els=document.querySelectorAll(SEL);for(var i=0;i<els.length;i++){var e=els[i];if(e&&e.parentNode)e.parentNode.removeChild(e);}}
 /* ---------- 3) esconde a barra do YouTube (BlueTube tem a dele) ---------- */
-var TOPSEL='ytm-persistent-topbar,ytd-masthead,#masthead,.ytm-mobile-topbar-renderer,ytm-mobile-topbar-renderer,ytd-topbar-menu-button-renderer';
+var TOPSEL='ytm-persistent-topbar,ytd-masthead,#masthead,.ytm-mobile-topbar-renderer,ytm-mobile-topbar-renderer,ytd-topbar-menu-button-renderer,ytm-pivot-bar-renderer';
 function hideTop(){var els=document.querySelectorAll(TOPSEL);for(var i=0;i<els.length;i++){var e=els[i];
 if(e&&e.parentNode){var t=(e.textContent||'').slice(0,200);
-if(!/cookie|consent|privacidade/i.test(t))e.parentNode.removeChild(e);}}}
+if(!/cookie|consent|privacidade/i.test(t))e.parentNode.removeChild(e);}}
+/* a nav inferior do YouTube reserva 48px no fim da pagina —
+   com a nossa barra de abas isso viraria um buraco embaixo */
+if(!document.getElementById('bt-style')){var st=document.createElement('style');st.id='bt-style';
+st.textContent='ytm-app{padding-bottom:0!important}body{padding-bottom:0!important}';
+(document.head||document.documentElement).appendChild(st);}}
 /* ---------- 4) botao flutuante de download na pagina do video ---------- */
 function injectDl(){
 if(!isYt)return;
