@@ -96,6 +96,7 @@ object AdBlock {
      */
     val PAGE_SCRIPT: String = """
 (function(){try{
+if(window.__bt)return;window.__bt=1;
 var H=location.hostname||'';
 var isYt=/(^|\.)youtube\.com$/.test(H)||/(^|\.)youtu\.be$/.test(H)||/(^|\.)youtube-nocookie\.com$/.test(H);
 /* ---------- 1) limpa campos de anuncio das respostas youtubei ---------- */
@@ -142,7 +143,45 @@ b.textContent='⬇ BlueTube';
 b.onclick=function(){try{if(window.BlueTube&&window.BlueTube.download){window.BlueTube.download(location.href);}}catch(e){}};
 (document.body||document.documentElement).appendChild(b);
 }
-function go(){sweep();hideTop();injectDl();}
+/* ---------- 5) tela cheia: avisa o app e tem plano B via CSS ---------- */
+var fakeOn=false,fsT=null;
+function btNotify(s){try{if(window.BlueTube&&window.BlueTube.fs)window.BlueTube.fs(s);}catch(e){}}
+function btFsCss(on){
+var id='bt-fs',st=document.getElementById(id);
+if(on){if(!st){st=document.createElement('style');st.id=id;
+st.textContent='.html5-video-player,ytm-player,.player-container,#player,#movie_player{position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;z-index:2147483647!important;background:#000!important}video{width:100%!important;height:100%!important;object-fit:contain!important}';
+(document.head||document.documentElement).appendChild(st);}}
+else if(st)st.parentNode.removeChild(st);}
+window.__btFakeOff=function(){fakeOn=false;btFsCss(false);btNotify('0');};
+function fsWatch(){
+if(window.__btFsWatch)return;window.__btFsWatch=1;
+document.addEventListener('fullscreenchange',function(){btFsCss(false);btNotify(document.fullscreenElement?'1':'0');});
+document.addEventListener('webkitfullscreenchange',function(){btFsCss(false);btNotify(document.webkitFullscreenElement?'1':'0');});
+document.addEventListener('click',function(e){
+var t=e.target;
+while(t&&t.nodeType===1){
+if(t.classList&&(t.classList.contains('ytp-fullscreen-button')||t.classList.contains('ytm-fullscreen-button'))){
+if(fakeOn){fakeOn=false;btFsCss(false);btNotify('0');break;}
+clearTimeout(fsT);
+fsT=setTimeout(function(){
+var fs=document.fullscreenElement||document.webkitFullscreenElement;
+if(!fs){fakeOn=true;btFsCss(true);btNotify('fake');}
+},900);
+break;}
+t=t.parentNode;}},true);}
+/* ---------- 6) qualidade: pede ao player a melhor faixa ---------- */
+function boostQ(){
+try{
+var els=document.querySelectorAll('ytm-player,movie_player,#movie_player');
+for(var i=0;i<els.length;i++){var e=els[i];
+var pl=e.player_||(typeof e.getPlayer==='function'&&e.getPlayer())||e;
+if(pl&&pl.setPlaybackQualityRange){pl.setPlaybackQualityRange('hd1080');return;}
+if(pl&&pl.setPlaybackQuality){pl.setPlaybackQuality('hd1080');return;}
+if(pl&&pl.j&&pl.j.setPlaybackQualityRange){pl.j.setPlaybackQualityRange('hd1080');return;}
+if(pl&&pl.j&&pl.j.setPlaybackQuality){pl.j.setPlaybackQuality('hd1080');return;}}}
+catch(e){}}
+function go(){sweep();hideTop();injectDl();fsWatch();
+setTimeout(boostQ,1500);setTimeout(boostQ,4000);setTimeout(boostQ,8000);}
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',go);}else{go();}
 try{new MutationObserver(function(){sweep();hideTop();injectDl();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
 }catch(e){}})();

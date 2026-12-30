@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
@@ -58,6 +59,7 @@ class MainActivity : Activity() {
     private var fullscreenView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var pendingIntentUrl: String? = null
+    private var fakeFs = false
 
     companion object {
         const val HOME = "https://m.youtube.com/"
@@ -104,31 +106,21 @@ class MainActivity : Activity() {
                 view: WebView?, request: WebResourceRequest?
             ): WebResourceResponse? {
                 val url = request?.url?.toString() ?: return null
-                // 1) bloqueia anúncios na rede antes de baixarem
+                // bloqueia anúncios na rede antes de baixarem
                 if (AdBlock.isBlocked(url)) {
                     return WebResourceResponse("text/plain", "utf-8",
                         ByteArrayInputStream(ByteArray(0)))
-                }
-                // 2) reescreve o HTML do YouTube injetando o script no <head>
-                //    — roda antes dos scripts da página (equivalente ao
-                //    AddScriptToExecuteOnDocumentCreated do WebView2)
-                if (request.isForMainFrame && AdBlock.isYoutubePage(url) &&
-                    !url.contains("accounts.google")
-                ) {
-                    val html = fetchHtml(url)
-                    if (html != null) {
-                        val patched = patchHtml(html)
-                        if (patched != null) {
-                            return WebResourceResponse("text/html", "utf-8",
-                                ByteArrayInputStream(patched.toByteArray(Charsets.UTF_8)))
-                        }
-                    }
                 }
                 return null
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 searchBox.visibility = View.GONE
+                // injeta o bloqueio o mais cedo possível: no onPageStarted
+                // o documento já existe e os scripts do YouTube ainda não
+                // rodaram — os ganchos de fetch/XHR entram antes da
+                // primeira resposta da API, sem baixar a página 2x
+                view?.evaluateJavascript(AdBlock.PAGE_SCRIPT, null)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -194,7 +186,7 @@ class MainActivity : Activity() {
                 topBar.visibility = View.GONE
                 searchBox.visibility = View.GONE
                 web.visibility = View.GONE
-                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                enterLandscape()
                 window.decorView.systemUiVisibility =
                     View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
                     View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
@@ -209,8 +201,7 @@ class MainActivity : Activity() {
                 customViewCallback = null
                 topBar.visibility = View.VISIBLE
                 web.visibility = View.VISIBLE
-                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                window.decorView.systemUiVisibility = 0
+                exitLandscape()
             }
         }
 
@@ -497,6 +488,39 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun version(): String = packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+
+        /** O player do YouTube avisa quando entra/sai de tela cheia.
+         *  "1" = fullscreen nativo, "fake" = fullscreen via CSS (plano B),
+         *  "0" = saiu. Em todos os casos o app gira para landscape. */
+        @JavascriptInterface
+        fun fs(state: String) {
+            runOnUiThread {
+                when (state) {
+                    "1" -> enterLandscape()
+                    "fake" -> { fakeFs = true; enterLandscape() }
+                    else -> exitLandscape()
+                }
+            }
+        }
+    }
+
+    private fun enterLandscape() {
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (fullscreenView == null) {
+            window.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        }
+    }
+
+    private fun exitLandscape() {
+        if (fullscreenView != null) return // o custom view nativo restaura sozinho
+        fakeFs = false
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.decorView.systemUiVisibility = 0
     }
 
     // ---------------------------------------------------------- atualização
@@ -592,74 +616,6 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------ helpers
 
-    /** Baixa o HTML da página para reescrever com o script no <head>.
-     *  Segue redirects na mão e devolve ao CookieManager TODOS os
-     *  Set-Cookie do caminho — sem isso o login do Google se perde
-     *  ("fala que logou mas não logou"). */
-    private fun fetchHtml(url: String): String? {
-        return try {
-            val cm = CookieManager.getInstance()
-            var current = url
-            var hops = 0
-            while (hops < 6) {
-                val c = URL(current).openConnection() as HttpURLConnection
-                c.connectTimeout = 12000; c.readTimeout = 20000
-                c.instanceFollowRedirects = false
-                val cookie = cm.getCookie(current)
-                if (!cookie.isNullOrEmpty()) c.setRequestProperty("Cookie", cookie)
-                c.setRequestProperty("User-Agent", UA)
-                c.setRequestProperty("Accept", "text/html,application/xhtml+xml")
-                c.setRequestProperty("Accept-Encoding", "identity")
-                c.setRequestProperty("Accept-Language", "pt-BR,pt;q=0.9")
-                val code = c.responseCode
-                // grava os cookies que o YouTube/Google mandam em cada salto
-                c.headerFields["Set-Cookie"]?.forEach { sc ->
-                    try { cm.setCookie(current, sc) } catch (e: Exception) {}
-                }
-                if (code in 300..399) {
-                    val loc = c.getHeaderField("Location")
-                    c.disconnect()
-                    if (loc.isNullOrEmpty()) return null
-                    current = URL(URL(current), loc).toString()
-                    hops++
-                    continue
-                }
-                if (code !in 200..299) { c.disconnect(); return null }
-                val ct = c.getHeaderField("Content-Type") ?: ""
-                if (!ct.contains("html")) { c.disconnect(); return null }
-                val text = c.inputStream.bufferedReader(Charsets.UTF_8).readText()
-                c.disconnect()
-                if (text.length > 4_000_000) return null
-                // se o redirect saiu do YouTube (ex.: tela de consentimento
-                // de outro domínio), deixa o WebView navegar normal
-                if (!AdBlock.isYoutubePage(current)) return null
-                return text
-            }
-            null
-        } catch (e: Exception) { null }
-    }
-
-    /** Injeta o <script> logo após <head> (ou no início do <html>/<body>). */
-    private fun patchHtml(html: String): String? {
-        val tag = "<script>" + AdBlock.PAGE_SCRIPT + "</script>"
-        val lower = html.lowercase()
-        return when {
-            lower.contains("<head") -> {
-                val idx = lower.indexOf("<head")
-                val close = html.indexOf('>', idx)
-                if (close < 0) null
-                else html.substring(0, close + 1) + tag + html.substring(close + 1)
-            }
-            lower.contains("<html") -> {
-                val idx = lower.indexOf("<html")
-                val close = html.indexOf('>', idx)
-                if (close < 0) null
-                else html.substring(0, close + 1) + tag + html.substring(close + 1)
-            }
-            else -> null
-        }
-    }
-
     private fun errorPage(): String = """
         <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
         <style>body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0B1B33;color:#E8EEF8;font-family:sans-serif;text-align:center;padding:24px}
@@ -670,6 +626,12 @@ button{margin-top:20px;background:#1E63FF;color:#fff;border:0;border-radius:24px
     """.trimIndent()
 
     override fun onBackPressed() {
+        if (fakeFs) {
+            fakeFs = false
+            web.evaluateJavascript("window.__btFakeOff&&window.__btFakeOff()", null)
+            exitLandscape()
+            return
+        }
         if (searchBox.visibility == View.VISIBLE) { searchBox.visibility = View.GONE; return }
         if (web.canGoBack()) { web.goBack(); return }
         if (fullscreenView != null) { web.webChromeClient?.onHideCustomView(); return }
