@@ -1,0 +1,145 @@
+package com.bluetube.app
+
+/**
+ * Bloqueio de anúncios do BlueTube em 3 camadas:
+ *  1) Rede: shouldInterceptRequest barra domínios e caminhos de anúncio
+ *     (doubleclick, pagead, ptracking etc.) antes de baixarem.
+ *  2) HTML: o documento principal do YouTube é reescrito na hora com um
+ *     <script> logo após <head> — os ganchos de fetch/XHR entram ANTES
+ *     dos scripts do YouTube, então até a primeira resposta da API
+ *     interna já chega limpa.
+ *  3) API: o script apaga os campos de anúncio das respostas youtubei
+ *     (adPlacements, playerAds, adSlots...) e varre o DOM dos containers
+ *     de anúncio do feed, lateral e Shorts.
+ * Não toca em vídeo, login, comentários nem botões do player.
+ */
+object AdBlock {
+
+    private val AD_HOSTS = listOf(
+        "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+        "adservice.google.com", "adform.net", "adnxs.com", "ads.yahoo.com",
+        "criteo.com", "criteo.net", "outbrain.com", "taboola.com",
+        "adroll.com", "advertising.com", "scorecardresearch.com",
+        "chartboost.com", "inmobi.com", "applovin.com", "moloco.com",
+        "pubmatic.com", "rubiconproject.com", "openx.net", "smartadserver.com",
+        "spotxchange.com", "spotx.tv", "teads.tv", "vidazoo.com",
+        "betweenx.com", "springserve.com", "aniview.com", "ironsrc.com",
+        "supersonicads.com", "digitalturbine.com", "tapjoy.com",
+        "fyber.com", "inner-active.mobi", "startapp.com", "leadbolt.com",
+        "appnext.com", "revmob.com", "kidoz.net", "adcolony.com",
+        "vungle.com", "unity3d.com", "smaato.net", "bidease.com",
+        "adtrue.com", "admixer.net", "admanmedia.com", "admedia.com",
+        "advertiserurl.net", "aditude.io", "adklip.com", "admatic.com",
+        "admanx.com", "admatic.de", "admatic.com.br"
+    )
+
+    /** Caminhos de anúncio dentro do próprio youtube.com. */
+    private val YT_PATHS = listOf(
+        "/pagead/", "/ptracking", "/error_204", "/get_endscreen",
+        "/get_midroll_", "/annotations_invideo", "/api/att/get",
+        "/api/stats/ads", "/api/stats/atr", "/api/stats/qoe",
+        "/api/stats/watchtime", "/api/stats/playback", "/api/stats/perf",
+        "/api/stats/ad", "/api/stats/pp", "/api/stats/itr",
+        "/api/stats/bulle", "/api/stats/atr/", "/videoplayback?",
+        "ptracking?", "pagead/viewthroughconversion"
+    )
+
+    /** Hosts do YouTube onde os caminhos acima se aplicam. */
+    private fun isYoutubeHost(host: String): Boolean {
+        val h = host.lowercase()
+        return h == "youtube.com" || h.endsWith(".youtube.com") ||
+            h == "youtu.be" || h.endsWith(".youtu.be") ||
+            h == "youtube-nocookie.com" || h.endsWith(".youtube-nocookie.com") ||
+            h == "ytimg.com" || h.endsWith(".ytimg.com") ||
+            h == "ggpht.com" || h.endsWith(".ggpht.com")
+    }
+
+    fun hostOf(url: String): String {
+        return try {
+            java.net.URL(url).host.lowercase()
+        } catch (e: Exception) { "" }
+    }
+
+    /** true se a URL é de anúncio/rastreador e deve ser bloqueada. */
+    fun isBlocked(url: String): Boolean {
+        val u = url.lowercase()
+        val host = hostOf(u)
+        if (host.isEmpty()) return false
+        for (d in AD_HOSTS) {
+            if (host == d || host.endsWith(".$d")) return true
+        }
+        if (isYoutubeHost(host)) {
+            for (p in YT_PATHS) {
+                if (u.contains(p)) return true
+            }
+            // endpoints de estatística de anúncio do player
+            if (u.contains("/api/stats/") && (u.contains("ad") || u.contains("pp") ||
+                    u.contains("atr") || u.contains("qoe") || u.contains("bulle"))) return true
+        }
+        return false
+    }
+
+    /** Domínios do YouTube em que vale reescrever o HTML com o script. */
+    fun isYoutubePage(url: String): Boolean {
+        val host = hostOf(url)
+        return host == "youtube.com" || host.endsWith(".youtube.com") ||
+            host == "m.youtube.com" || host == "music.youtube.com" ||
+            host == "youtu.be"
+    }
+
+    /**
+     * Script injetado no documento principal ANTES dos scripts do YouTube
+     * (via reescrita do HTML) e de novo no onPageFinished como reforço.
+     * Faz: limpeza da API youtubei, varredura de anúncios no DOM,
+     * botão flutuante de download e some com a barra do YouTube
+     * (o BlueTube tem a barra própria).
+     */
+    val PAGE_SCRIPT: String = """
+(function(){try{
+var H=location.hostname||'';
+var isYt=/(^|\.)youtube\.com$/.test(H)||/(^|\.)youtu\.be$/.test(H)||/(^|\.)youtube-nocookie\.com$/.test(H);
+/* ---------- 1) limpa campos de anuncio das respostas youtubei ---------- */
+var ADK=['adPlacements','playerAds','adSlots','adSafetyReason','adBreakHeartbeatParams','playerLegacyDesktopYpcOffer','frameworkUpdates','playerLegacyDesktopWatchAds','adThrottling','adPreviewRenderer','playerOverlayRenderer','adSlotRenderer','adBadgeRenderer','adPreviewRenderer','playerLegacyDesktopYpcOffer'];
+function clean(j,d){if(!j||typeof j!=='object'||d>12)return j;
+if(Array.isArray(j)){for(var i=0;i<j.length;i++)clean(j[i],d+1);return j;}
+for(var k in j){if(ADK.indexOf(k)>-1){delete j[k];continue;}clean(j[k],d+1);}
+return j;}
+function isApi(u){u=String(u||'');return u.indexOf('youtubei')>-1||/\/player(\?|$|\/)/.test(u)||u.indexOf('/browse?')>-1||u.indexOf('/next?')>-1||u.indexOf('/guide?')>-1||u.indexOf('/updated_metadata')>-1||u.indexOf('/att/get')>-1||u.indexOf('/get_midroll_')>-1;}
+var of=window.fetch;
+if(of){window.fetch=function(){var a=arguments;var u=a[0]&&a[0].url?a[0].url:a[0];
+if(isApi(u)){return of.apply(this,a).then(function(r){try{return r.clone().text().then(function(t){try{var j=JSON.parse(t);clean(j,0);var h=new Headers(r.headers);h.delete('content-length');h.delete('content-encoding');return new Response(JSON.stringify(j),{status:r.status,statusText:r.statusText,headers:h});}catch(e){return r;}});}catch(e){return r;}});}
+return of.apply(this,a);};}
+try{var OO=XMLHttpRequest.prototype.open,OS=XMLHttpRequest.prototype.send;
+XMLHttpRequest.prototype.open=function(m,u){this.__bt_u=String(u);return OO.apply(this,arguments);};
+XMLHttpRequest.prototype.send=function(){var x=this;
+x.addEventListener('readystatechange',function(){try{if(x.readyState===4&&isApi(x.__bt_u)){var j=JSON.parse(x.responseText);clean(j,0);var s=JSON.stringify(j);Object.defineProperty(x,'response',{configurable:true,value:s});Object.defineProperty(x,'responseText',{configurable:true,value:s});}}catch(e){}});
+return OS.apply(this,arguments);};}catch(e){}
+/* ---------- 2) esconde anuncios do DOM ---------- */
+var SEL='ytd-ad-slot-renderer,ytd-compact-promoted-video-renderer,ytd-banner-promo-renderer,ytd-promoted-sparkles-web-renderer,ytd-promoted-video-renderer,ytd-in-feed-ad-layout-renderer,ytd-display-ad-layout-renderer,ytd-display-ad-renderer,ytd-statement-banner-renderer,ytm-promoted-video-renderer,ytm-promoted-sparkles-item-renderer,ytm-companion-slot-renderer,ytm-promo-video-renderer,ytm-in-feed-ad-layout-renderer,ytm-display-ad-renderer';
+var last=0;
+function sweep(){var n=Date.now();if(n-last<250)return;last=n;
+var els=document.querySelectorAll(SEL);for(var i=0;i<els.length;i++){var e=els[i];if(e&&e.parentNode)e.parentNode.removeChild(e);}}
+/* ---------- 3) esconde a barra do YouTube (BlueTube tem a dele) ---------- */
+var TOPSEL='ytm-persistent-topbar,ytd-masthead,#masthead,.ytm-mobile-topbar-renderer,ytm-mobile-topbar-renderer,ytd-topbar-menu-button-renderer';
+function hideTop(){var els=document.querySelectorAll(TOPSEL);for(var i=0;i<els.length;i++){var e=els[i];
+if(e&&e.parentNode){var t=(e.textContent||'').slice(0,200);
+if(!/cookie|consent|privacidade/i.test(t))e.parentNode.removeChild(e);}}}
+/* ---------- 4) botao flutuante de download na pagina do video ---------- */
+function injectDl(){
+if(!isYt)return;
+var w=location.href;
+var isWatch=/watch\?/.test(w)||/^https?:\/\/youtu\.be\//.test(w)||/\/(shorts|live)\//.test(w);
+if(!isWatch)return;
+if(document.getElementById('bt-dl'))return;
+var b=document.createElement('div');b.id='bt-dl';
+b.style.cssText='position:fixed;right:12px;bottom:84px;z-index:99999;background:#1E63FF;color:#fff;font:600 13px/1 sans-serif;padding:10px 14px;border-radius:24px;box-shadow:0 4px 14px rgba(0,0,0,.4);cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent;';
+b.textContent='⬇ BlueTube';
+b.onclick=function(){try{if(window.BlueTube&&window.BlueTube.download){window.BlueTube.download(location.href);}}catch(e){}};
+(document.body||document.documentElement).appendChild(b);
+}
+function go(){sweep();hideTop();injectDl();}
+if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',go);}else{go();}
+try{new MutationObserver(function(){sweep();hideTop();injectDl();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+}catch(e){}})();
+""".trimIndent()
+}

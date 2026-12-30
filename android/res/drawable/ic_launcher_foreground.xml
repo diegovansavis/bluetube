@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- tubo arredondado (capsula) com degradê azul -->
+    <path android:pathData="M42,22 h24 a13,13 0 0 1 0,64 h-24 a13,13 0 0 1 0,-64 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="42" android:startY="22"
+                android:endX="66" android:endY="86" android:angle="0">
+                <item android:offset="0" android:color="#FF3D9BFF"/>
+                <item android:offset="1" android:color="#FF00E0FF"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- triangulo de play branco -->
+    <path android:fillColor="#FFFFFFFF" android:pathData="M51,42 L51,66 L65,54 Z"/>
+</vector>

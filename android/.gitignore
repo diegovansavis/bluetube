@@ -1,0 +1,6 @@
+build/
+*.keystore
+.keystore-pass
+BlueTube.apk
+BlueTube-update.apk
+*.idsig
