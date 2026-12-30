@@ -171,17 +171,14 @@ var els=document.querySelectorAll('ytm-player,movie_player,#movie_player');
 for(var i=0;i<els.length;i++){var e=els[i];
 var pl=e.player_||(typeof e.getPlayer==='function'&&e.getPlayer())||e;
 var j=pl&&pl.j?pl.j:pl;
-/* 1) tenta a melhor combinacao com 60fps (o YouTube lista
-   "1080p60" como qualidade quando o video tem 60 quadros;
-   se o video nao tiver, o player ignora e segue o proximo passo) */
-if(j&&j.setPlaybackQuality){try{j.setPlaybackQuality('1080p60');}catch(e2){}}
-/* 2) abre a faixa ate Full HD: o auto do player escolhe a
-   melhor resolucao E o maior fps disponiveis na hora */
-if(j&&j.setPlaybackQualityRange){j.setPlaybackQualityRange('hd1080');return;}
-if(j&&j.setPlaybackQuality){j.setPlaybackQuality('hd1080');return;}}}
+/* abre a faixa ate 4K: o auto do player escolhe a melhor
+   resolucao E o maior fps (60fps) disponiveis na hora.
+   hd2160 = teto 4K; videos menores caem na melhor opcao deles */
+if(j&&j.setPlaybackQualityRange){j.setPlaybackQualityRange('hd2160');return;}
+if(j&&j.setPlaybackQuality){j.setPlaybackQuality('hd2160');return;}}}
 catch(e){}}
 function go(){sweep();hideTop();injectDl();fsWatch();
-setTimeout(boostQ,1500);setTimeout(boostQ,4000);setTimeout(boostQ,8000);}
+setTimeout(boostQ,1500);setTimeout(boostQ,4000);}
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',go);}else{go();}
 try{new MutationObserver(function(){sweep();hideTop();injectDl();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
 }catch(e){}})();
