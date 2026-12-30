@@ -101,24 +101,30 @@ var H=location.hostname||'';
 var isYt=/(^|\.)youtube\.com$/.test(H)||/(^|\.)youtu\.be$/.test(H)||/(^|\.)youtube-nocookie\.com$/.test(H);
 /* ---------- 1) limpa campos de anuncio das respostas youtubei ---------- */
 var ADK=['adPlacements','playerAds','adSlots','adSafetyReason','adBreakHeartbeatParams','playerLegacyDesktopYpcOffer','frameworkUpdates','playerLegacyDesktopWatchAds','adThrottling','adPreviewRenderer','playerOverlayRenderer','adSlotRenderer','adBadgeRenderer','adPreviewRenderer','playerLegacyDesktopYpcOffer'];
-/* ---------- 0) 60fps: se o video tem formato 60fps, remove os
-   formatos de video com fps menor — o player e obrigado a
-   escolher 60fps (ex.: 1080p60 em vez de 2160p30). Video sem
-   nenhum 60fps nao e tocado. Audio e formatos sem fps ficam. */
+/* ---------- 0) 60fps: se o video tem formato 60fps ate 1080p,
+   mantem so formatos 60fps com altura <=1080 — o player e
+   obrigado a escolher 1080p60 (o sweet spot do GreenTuber:
+   4K60 trava aparelhos medianos). Se so existir 60fps acima
+   de 1080p, mantem todos os 60fps. Video sem nenhum 60fps
+   nao e tocado. Audio e formatos sem fps ficam. */
 function prefer60(sd){
 if(!sd||typeof sd!=='object')return;
 ['formats','adaptiveFormats'].forEach(function(k){
 var a=sd[k];if(!a||!a.length)return;
-var has60=false;
+var has60=false,has60hd=false;
 for(var i=0;i<a.length;i++){var f=a[i];
-if(f&&typeof f==='object'&&(parseFloat(f.fps)||0)>=60){has60=true;break;}}
+if(f&&typeof f==='object'&&(f.mimeType||'').indexOf('video/')===0){
+var fp=parseFloat(f.fps)||0;
+if(fp>=60){has60=true;if((f.height|0)<=1080)has60hd=true;}}}
 if(!has60)return;
+var cap=has60hd?1080:99999;
 sd[k]=a.filter(function(f){
 if(!f||typeof f!=='object')return true;
 var m=f.mimeType||'';
 if(m.indexOf('video/')!==0)return true; /* audio etc intacto */
 var fps=parseFloat(f.fps)||0;
-return fps===0||fps>=60; /* sem fps declarado: mantem */});});}
+if(!(fps===0||fps>=60))return false; /* sem fps declarado: mantem */
+return (f.height|0)<=cap;});});}
 function clean(j,d){if(!j||typeof j!=='object'||d>12)return j;
 if(Array.isArray(j)){for(var i=0;i<j.length;i++)clean(j[i],d+1);return j;}
 if(j.streamingData)prefer60(j.streamingData);
